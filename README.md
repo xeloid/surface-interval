@@ -22,7 +22,7 @@ python3 -m venv .venv
 .venv/bin/python -m divelog.ingest --exclude test
 ```
 
-Reads every PDF under `/Volumes/T7/Scans/Dive Logs` (change with `--library`) into
+Reads every PDF under the set file pathway (change with `--library`) into
 `divelog.db`. Pages already done are skipped, so you can stop and restart it. Use
 `--exclude test`: that folder is a copy of `2005/Scans_1-7.pdf`.
 
