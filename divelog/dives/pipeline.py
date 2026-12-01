@@ -1,6 +1,5 @@
 """Build the `dives` and `page_dive` tables: parse headers, repair dive numbers, link pages, check."""
 
-import re
 import sqlite3
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field, fields
@@ -9,6 +8,11 @@ from datetime import date
 from rapidfuzz import fuzz, process
 
 from .. import db, in_folders, natural_key
+from .dates import find_dates, fmt_minutes, to_24h, valid_date, year_range
+from .patterns import (AIR_TEMP, COMPUTED, DATE_OF_DIVE, DIVE_LABEL, DIVE_NO, DIVE_TIME, END_TIME, FIELD_LABELS,
+                       INFO, MAX_DEPTH, PHOTO_NAME_NO, PHOTO_STAMP, START_TIME, V_DEPTH, V_DIVE_TIME, V_TIME,
+                       WATER_TEMP)
+from .text import TEXT_FIELDS, clean_block_lines, clean_text_field, field_value, looks_noisy
 
 
 SOURCE_TYPED = "typed-header"
@@ -17,224 +21,9 @@ SOURCE_TYPED = "typed-header"
 MINOR_REASONS = {"times-by-position"}
 RELINK_MAX_PAGES = 6  # a photo page may be re-linked to a dive whose header is this close
 
-# "Dive No. 581" - but NOT "DC Dive no. 1", which is the dive computer's own counter.
-DIVE_LABEL = re.compile(r"(?<![A-Za-z])(?<!DC )Dive\s*No[.,:]?", re.I)
-# The number after the label, unless it is really the start of the date: "Dive No. 26/09/2008" means
-# the dive number was unreadable and 26 is the day of the month.
-DIVE_NO = re.compile(DIVE_LABEL.pattern + r"\s*[#:]?\s*(\d{1,4})\b(?!\s*/\s*\d)", re.I)
-INFO = re.compile(r"Information\s+from\s+dive\s+computer", re.I)
-COMPUTED = re.compile(r"Information\s+Computed", re.I)
-DATE_OF_DIVE = re.compile(r"Date\s*of\s*Dive", re.I)
-
-DATE_STRICT = re.compile(r"\b(\d{1,2})/(\d{1,2})/(\d{4})\b")
-DATE_JUNK = re.compile(r"\S*\d{1,2}/\d{4}\b\S*|\b\d{8,10}\b|\b\d{1,2}/\d{1,2}/\d{4}\b")
-PHOTO_STAMP = re.compile(r"\b((?:19|20)\d{2}):(\d{2}):(\d{2})\s+\d{2}:\d{2}:\d{2}\b")
-PHOTO_NAME_NO = re.compile(r"(\d{3,4})\s*\.?\s*jpe?g", re.I)
-
-TIME_12H = r"(\d{1,2}):(\d{2})\s*([AaPp])\.?\s*[Mm]"
-START_TIME = re.compile(r"Start\s*Time\s*" + TIME_12H)
-END_TIME = re.compile(r"End\s*Time\s*" + TIME_12H)
-DIVE_TIME = re.compile(r"Dive\s*Time\s*(\d{1,3}):(\d{2})")
-MAX_DEPTH = re.compile(r"Max\s*Depth\s*(\d{1,3}(?:\.\d)?)\s*m\b", re.I)
-WATER_TEMP = re.compile(r"Water\s*Temp[.,\s]*Max\s*Depth\s*(-?\d{1,2}(?:\.\d)?)\s*[°º˚o]?\s*C\b", re.I)
-AIR_TEMP = re.compile(r"Air\s*Temp\.?\s*(-?\d{1,2}(?:\.\d)?)\s*[°º˚o]?\s*C\b", re.I)
-
-# Standalone value lines, used when OCR lists all labels first and the values afterwards.
-V_DEPTH = re.compile(r"(?m)^\W{0,2}(\d{1,3}\.\d)\s*m\b")
-V_DIVE_TIME = re.compile(r"(?m)^\W{0,2}(\d{1,3}):(\d{2})\W*$")
-V_TIME = re.compile(r"(?m)^\W{0,2}" + TIME_12H)
-
-# Text from the printout's right-hand column that bleeds into a field's line (OCR may garble it).
-RIGHT_PHRASES = ["dive manually added", "dive modified", "tissue pressures invalid", "cylinder size",
-                 "working pressure", "cylinder pressure", "information computed", "average depth"]
-RIGHT_COLUMN = re.compile(r"Cylinder|Working Pressure|Information Computed|Average Depth|Surface Air|"
-                          r"Air Used|Standard Volume|Pressure per|\bStart \d|\bEnd \d|End of dive|Max Depth", re.I)
-
-NOISE_LEAD = re.compile(r"^[\s\[\]|\d+\-_.:~=<>()©®£$&*‘’“”'\"]+(?=[A-Za-z])")  # depth-chart bleed-through
-
-FIELD_LABELS = {
-    "partner": r"Partner",
-    "dive_master": r"Dive\s*Master",
-    "boat": r"Dive\s*Boat",
-    "weather": r"Weather",
-    "visibility": r"Visibility",
-}
-KEEP_SHORT = {"ss", "mv", "hmas", "st", "mt", "pt", "pj", "pjs", "ok", "mr", "dr", "ms"}
-
-
-# --------------------------------------------------------------------------- parsing helpers
 
 def is_header(text: str) -> bool:
     return bool(DIVE_LABEL.search(text) and (INFO.search(text) or DATE_OF_DIVE.search(text)))
-
-
-def to_24h(h: str, m: str, ap: str):
-    h, m = int(h), int(m)
-    if not (1 <= h <= 12 and 0 <= m <= 59):
-        return None
-    if ap.lower() == "p" and h != 12:
-        h += 12
-    if ap.lower() == "a" and h == 12:
-        h = 0
-    return h * 60 + m
-
-
-def fmt_minutes(mins):
-    return None if mins is None else f"{mins // 60:02d}:{mins % 60:02d}"
-
-
-def valid_date(d: int, m: int, y: int, lo: int, hi: int):
-    if 1 <= m <= 12 and 1 <= d <= 31 and lo <= y <= hi:
-        try:
-            return date(y, m, d)
-        except ValueError:
-            return None
-    return None
-
-
-def year_range(file: str):
-    years = [int(y) for y in re.findall(r"\d{4}", file.split("/")[0])]
-    return (min(years) - 1, max(years) + 1) if years else (1995, 2010)
-
-
-def repair_date_token(token: str, lo: int, hi: int):
-    """Repair dates whose '/' separators were misread as digits.
-
-    '7102/2005'  -> 7 Feb 2005   (first slash read as '1')
-    '1111212004' -> 11 Dec 2004  (both slashes read as '1')
-    Returns None unless exactly one reading is a valid date.
-    """
-    token = token.replace(" ", "")
-    m = re.match(r"^(\d{3,5})/(\d{4})$", token)
-    if m:
-        body, y, tail_sep = m.group(1), int(m.group(2)), False
-    else:
-        m = re.match(r"^(\d{4,6})(\d{4})$", token)
-        if not m:
-            return None
-        body, y, tail_sep = m.group(1), int(m.group(2)), True
-    cands = set()
-    for i in range(1, len(body)):
-        d = body[:i]
-        mo = body[i + 1:-1] if tail_sep else body[i + 1:]
-        if 1 <= len(d) <= 2 and 1 <= len(mo) <= 2 and d.isdigit() and mo.isdigit():
-            dt = valid_date(int(d), int(mo), y, lo, hi)
-            if dt:
-                cands.add(dt)
-    return cands.pop() if len(cands) == 1 else None
-
-
-def find_dates(text: str, lo: int, hi: int):
-    """-> (strict valid dates, repaired dates) found in a chunk of text."""
-    strict = [dt for d, m, y in DATE_STRICT.findall(text) if (dt := valid_date(int(d), int(m), int(y), lo, hi))]
-    repaired = []
-    tokens = re.findall(r"\S*\d{3,5}/\d{4}\S*", text) + re.findall(r"\b\d{8,10}\b", text)
-    for tok in tokens:
-        tok = re.sub(r"^\D+|\D+$", "", tok)
-        if DATE_STRICT.fullmatch(tok):
-            continue
-        dt = repair_date_token(tok, lo, hi)
-        if dt:
-            repaired.append(dt)
-    return strict, repaired
-
-
-def strip_leading_junk(s: str) -> str:
-    s = NOISE_LEAD.sub("", s).strip()
-    while True:
-        parts = s.split(None, 1)
-        if len(parts) < 2:
-            return s
-        tok = parts[0]
-        junky = len(tok) == 1 and tok.islower() or (len(tok) <= 2 and not tok.isalpha())
-        if junky and tok.lower() not in KEEP_SHORT:
-            s = parts[1].strip()
-        else:
-            return s
-
-
-def strip_trailing_junk(s: str) -> str:
-    s = re.sub(r"[\s|_\]\[~=]+$", "", s)
-    while True:
-        # drop short trailing tokens that are punctuation, digits or a lone lowercase letter
-        new = re.sub(r"\s+(?:[^\w\s]\S?|\S?[^\w\s]|\d{1,2}|[a-z])$", "", s)
-        if new == s:
-            return s
-        s = new
-
-
-RIGHT_WORDS = ("manually", "tissue", "modified", "pressures", "invalid", "cylinder")
-RIGHT_WORD_CUTOFF = 75
-
-
-def strip_right_column(value: str) -> str:
-    """Cut a field value where the next column's text (possibly garbled by OCR) begins."""
-    cut = RIGHT_COLUMN.search(value)
-    if cut:
-        value = value[: cut.start()]
-    # token-level fuzzy cut for garbled column text ("manuaty", "manwally", "Tissue peog ...")
-    for tk in re.finditer(r"\S+", value):
-        w = re.sub(r"\W", "", tk.group()).lower()
-        if len(w) >= 4 and any(fuzz.ratio(w, rw) >= RIGHT_WORD_CUTOFF for rw in RIGHT_WORDS):
-            value = re.sub(r"(?:\s+(?:Dive|[A-Za-z]{1,2}|\W+))*\s*$", "", value[: tk.start()])
-            break
-    low = value.lower()
-    best = len(value)
-    for phrase in RIGHT_PHRASES:
-        if len(value) < len(phrase) * 0.6:
-            continue
-        al = fuzz.partial_ratio_alignment(phrase, low, score_cutoff=78)
-        if al is not None and (al.dest_end - al.dest_start) >= len(phrase) * 0.6:
-            best = min(best, al.dest_start)
-    return value[:best]
-
-
-TEXT_FIELDS = ("partner", "dive_master", "boat", "weather", "visibility")
-LABEL_LEAKS = {"dive", "boat", "master", "weather", "visibility", "pro", "professional", "research", "type"}
-STOP_SHORT = {"and", "the", "for", "with", "who", "our", "his", "her", "of", "to", "in", "on", "at", "by", "no",
-              "ok", "a", "i", "w", "mt", "m", "km", "am", "pm", "air", "sun", "wet", "dry", "big", "red", "dep"}
-
-
-def clean_text_field(v: str) -> str:
-    """Blank values that are just a neighbouring label or a lone glyph leaking into the field."""
-    v = (v or "").strip()
-    if len(v) <= 2 or v.lower() in LABEL_LEAKS:
-        return ""
-    return v
-
-
-def looks_noisy(v: str) -> bool:
-    """True if a text value still seems to contain OCR junk (so a human should glance at it)."""
-    if not v:
-        return False
-    if len(v) > 45:
-        return True
-    toks = v.split()[1:]
-    bad = sum(1 for t in toks if (re.fullmatch(r"[A-Za-z]{1,3}", t) and t.lower() not in STOP_SHORT
-                                  and not t[0].isupper()) or re.search(r"[—¬|_~°]", t))
-    bad += sum(1 for t in toks if t.isupper() and 2 <= len(t) <= 3 and t.lower() not in STOP_SHORT)
-    return bad >= 2
-
-
-def clean_block_lines(block: str):
-    """Lines between 'Dive No.' and 'Information from dive computer': location, then site."""
-    out = []
-    for ln in block.splitlines():
-        s = DATE_JUNK.sub("", ln).strip()
-        s = strip_trailing_junk(strip_leading_junk(s))
-        letters = sum(c.isalpha() for c in s)
-        if letters >= 3 and letters / max(1, len(s)) >= 0.6:
-            out.append(s)
-    return out
-
-
-def field_value(text: str, label: str):
-    for m in re.finditer(r"^[^A-Za-z\n]{0,3}(?:%s)\b[ \t:\-]*(.*)$" % label, text, re.I | re.M):
-        value = strip_right_column(m.group(1))
-        value = strip_trailing_junk(value.strip(" \t|_-:;,."))
-        if value:
-            return value
-    return ""
 
 
 @dataclass
