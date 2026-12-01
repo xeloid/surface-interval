@@ -48,6 +48,34 @@ to limit to some folders, and `--list-unsearchable` to see which pages can't be 
 
 Tip: short words need a higher `--threshold` (90), or `whale` will also match `while`.
 
+## Example
+
+Searching about 10 years of logs for weedy seadragons:
+
+```text
+$ python search.py "sea dragon" seadragon --threshold 85
+
+2004/Scans_3.pdf
+  p66   (ocr conf 89)  "sea dragon" 90, "seadragon" 100
+        dive #597, 2004-04-12, Jervis Bay / Not quite Warren's reef, 18m
+        ...2004:04:12 12:24:56 1/125 5.6 -1 7/10 On Weedy [[Seadragon]]597 j 640x480 a. ia DSC-P10...
+
+2004/Scans_6.pdf
+  p63   (ocr conf 86)  "sea dragon" 100, "seadragon" 89
+        dive #639, 2004-06-22, Jervis Bay / Nursery Steps - Bowen Island, 15.2m
+        ...we had to fight our way through a sea of Weedy [[Sea Dragon]]s, but here, were sharks galore...
+  2004/Scans_6.pdf  [not searchable - handwritten, skipped: ...]
+
+...
+
+96 matching page(s) in 24 file(s) [ANY of: sea dragon, seadragon; threshold 85]
+  = 72 dive(s) + 7 page(s) not linked to a dive
+Note: 401 handwritten page(s) in 62 file(s) were skipped and cannot match (see --list-unsearchable).
+```
+
+Each hit shows the OCR confidence, the match score per keyword, the dive the page belongs to,
+and the matched text in context (OCR noise included) so it can be checked against the scan.
+
 ## Limits
 
 - **Handwriting isn't read.** Pages below an OCR confidence of 40 (`--min-conf`) are skipped,
@@ -61,3 +89,5 @@ Tip: short words need a higher `--threshold` (90), or `whale` will also match `w
 ```bash
 .venv/bin/python -m unittest discover tests
 ```
+
+CI (`.github/workflows/ci.yml`) runs the tests on Python 3.12 and 3.13 for every pull request.
