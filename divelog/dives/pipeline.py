@@ -5,10 +5,11 @@ from collections import Counter, defaultdict
 
 from rapidfuzz import fuzz, process
 
-from .. import db, in_folders, natural_key
-from .dates import fmt_minutes, valid_date, year_range
-from .header import Dive, is_header, merge_continuation, parse_header, resolve_date
-from .patterns import PHOTO_NAME_NO, PHOTO_STAMP
+from .. import db, in_folders
+from .dates import fmt_minutes, year_range
+from .header import Dive, resolve_date
+from .linking import find_headers, link_pages
+from .numbering import DIVE_NO_REPAIRS, neighbour_nos
 from .text import TEXT_FIELDS, clean_text_field, looks_noisy
 
 
@@ -16,7 +17,6 @@ SOURCE_TYPED = "typed-header"
 # Notes that are recorded in review_reasons but do not on their own set needs_review
 # (start/end times by position are cross-checked against the printed dive time).
 MINOR_REASONS = {"times-by-position"}
-RELINK_MAX_PAGES = 6  # a photo page may be re-linked to a dive whose header is this close
 
 
 SCHEMA = """
@@ -101,140 +101,6 @@ def load_kept_dives(conn: sqlite3.Connection, only):
         if no is not None:
             nos[no] += 1
     return base_id, locs, sites, nos
-
-
-def find_headers(by_file: dict):
-    """Parse every header page; a repeated header with the same dive number is merged into its dive.
-
-    Returns (dives, header_dive) where header_dive maps (file, page) -> index into dives.
-    """
-    dives: list[Dive] = []
-    header_dive = {}
-    for f in sorted(by_file, key=natural_key):
-        prev = None
-        for p, printed, t in by_file[f]:
-            if not (printed and is_header(t)):
-                continue
-            d = parse_header(t, f, p)
-            if (prev is not None and d.dive_no is not None and d.dive_no == dives[prev].dive_no
-                    and merge_continuation(dives[prev], d)):
-                header_dive[(f, p)] = prev
-                dives[prev].pages.append(p)
-                dives[prev].cont_pages.add(p)
-                continue
-            d.pages.append(p)
-            dives.append(d)
-            prev = len(dives) - 1
-            header_dive[(f, p)] = prev
-    return dives, header_dive
-
-
-# ---- dive-number repairs. Each walks the dives of one file in page order and edits them in place,
-# so later dives in the same pass see the earlier repairs.
-
-def _no_at(dives: list[Dive], idxs: list[int], k: int):
-    """Dive number of the k-th dive in a file, or None if there is no such dive or it is unreadable."""
-    return dives[idxs[k]].dive_no if 0 <= k < len(idxs) else None
-
-
-def _neighbour_nos(dives, idxs, k) -> list[int]:
-    return [n for n in (_no_at(dives, idxs, k - 1), _no_at(dives, idxs, k + 1)) if n is not None]
-
-
-def repair_slips(dives, idxs) -> None:
-    """A wild number between neighbours n-1 and n+1 becomes n."""
-    for k in range(1, len(idxs) - 1):
-        d, a, b = dives[idxs[k]].dive_no, _no_at(dives, idxs, k - 1), _no_at(dives, idxs, k + 1)
-        if None in (d, a, b) or abs(a - b) != 2:
-            continue
-        mid = (a + b) // 2
-        if abs(d - mid) > 3 and abs(d - a) > 3 and abs(d - b) > 3:
-            dives[idxs[k]].dive_no = mid
-            dives[idxs[k]].reasons.append("dive-no-repaired")
-
-
-def repair_lost_digit(dives, idxs) -> None:
-    """A number that lost a digit to a stray glyph ("68¢" for 681): try adding one digit."""
-    for k, i in enumerate(idxs):
-        d = dives[i]
-        if d.dive_no is None:
-            continue
-        nbs = _neighbour_nos(dives, idxs, k)
-        if not nbs or any(abs(d.dive_no - n) <= 3 for n in nbs):
-            continue
-        cands = {int(f"{d.dive_no}{x}") for x in range(10)} | {int(f"{x}{d.dive_no}") for x in range(1, 10)}
-        good = [c for c in cands if any(abs(c - n) <= 3 for n in nbs)]
-        a, b = _no_at(dives, idxs, k - 2), _no_at(dives, idxs, k - 1)
-        if k >= 2 and None not in (a, b) and abs(a - b) == 1 and (b + (b - a)) in cands:
-            good = [b + (b - a)]  # a run stepping by exactly 1 predicts the next number
-        if len(good) == 1:
-            d.dive_no = good[0]
-            d.reasons.append("dive-no-repaired")
-
-
-def infer_missing(dives, idxs) -> None:
-    """An unreadable number inside a +/-1 run, or in a gap of 2, is inferred from its neighbours."""
-    for k, i in enumerate(idxs):
-        d = dives[i]
-        if d.dive_no is not None:
-            continue
-        prv, nxt, prv2 = _no_at(dives, idxs, k - 1), _no_at(dives, idxs, k + 1), _no_at(dives, idxs, k - 2)
-        guess = None
-        if prv is not None and nxt is not None and abs(prv - nxt) == 2:
-            guess = (prv + nxt) // 2
-        elif prv is not None and prv2 is not None and abs(prv - prv2) == 1:
-            guess = prv + (prv - prv2)
-            if nxt is not None and abs(nxt - guess) > 1:
-                guess = None
-        if guess is not None and guess > 0:
-            d.dive_no = guess
-            d.reasons.append("dive-no-inferred")
-
-
-DIVE_NO_REPAIRS = [repair_slips, repair_lost_digit, infer_missing]
-
-
-def link_pages(by_file: dict, dives: list[Dive], by_file_idx: dict, header_dive: dict) -> list:
-    """Link every page to the most recent header above it (or a nearby dive its photo names point at).
-
-    Returns [file, page, dive index or None, link_method, link_check] rows; also fills each
-    dive's pages and photo_dates.
-    """
-    links = []
-    for f in sorted(by_file, key=natural_key):
-        idxs = by_file_idx.get(f, [])
-        current = None
-        for p, printed, t in by_file[f]:
-            if (f, p) in header_dive:
-                current = header_dive[(f, p)]
-                is_cont = p in dives[current].cont_pages
-                links.append([f, p, current, "header-cont" if is_cont else "header", ""])
-                continue
-            if current is None:
-                links.append([f, p, None, "none", ""])
-                continue
-            target, method, check = current, "sequence", ""
-            if printed:
-                nums = {int(n) for n in PHOTO_NAME_NO.findall(t)}
-                if nums:
-                    if dives[current].dive_no in nums:
-                        check = "photo-name-ok"
-                    else:
-                        near = [i for i in idxs if dives[i].dive_no in nums
-                                and abs(dives[i].header_page - p) <= RELINK_MAX_PAGES]
-                        if near:
-                            target = min(near, key=lambda i: abs(dives[i].header_page - p))
-                            method, check = "photo-name", "photo-name-ok"
-                        elif dives[current].dive_no is not None and \
-                                any(0 < abs(n - dives[current].dive_no) <= 5 for n in nums):
-                            check = "photo-name-conflict"
-            dives[target].pages.append(p)
-            if printed:
-                for y, mo, da in PHOTO_STAMP.findall(t):
-                    if dt := valid_date(int(da), int(mo), int(y), 1990, 2030):
-                        dives[target].photo_dates.append(dt)
-            links.append([f, p, target, method, check])
-    return links
 
 
 def finalise(d: Dive, known_locs: list, known_sites: list, dive_no_count: Counter) -> dict:
@@ -334,7 +200,7 @@ def build(conn: sqlite3.Connection, only=None, min_conf: float = db.DEFAULT_MIN_
     dive_no_count = Counter(d.dive_no for d in dives if d.dive_no is not None) + kept_nos
     for idxs in by_file_idx.values():
         for k, i in enumerate(idxs):
-            d, nbs = dives[i], _neighbour_nos(dives, idxs, k)
+            d, nbs = dives[i], neighbour_nos(dives, idxs, k)
             d.outlier = d.dive_no is not None and bool(nbs) and all(abs(d.dive_no - n) > 3 for n in nbs)
 
     rows = [finalise(d, known_locs, known_sites, dive_no_count) for d in dives]
