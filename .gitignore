@@ -1,0 +1,14 @@
+# environment / editor
+.venv/
+__pycache__/
+.idea/
+.DS_Store
+
+# data and outputs (regenerate with ingest / dives / search)
+*.db
+*.db-shm
+*.db-wal
+*.db.bak*
+*.log
+*.csv
+*.tar.gz
