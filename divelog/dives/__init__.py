@@ -23,8 +23,9 @@ Anything shaky is flagged: dives.needs_review = 1 and dives.review_reasons says 
 """
 
 from .dates import fmt_minutes, repair_date_token
+from .header import Dive, is_header, merge_continuation, parse_header, resolve_date
+from .pipeline import build, infer_missing, repair_lost_digit, repair_slips
 from .text import clean_text_field, strip_right_column
-from .pipeline import Dive, build, infer_missing, is_header, merge_continuation, parse_header, repair_lost_digit, repair_slips, resolve_date
 from .cli import main
 
 __all__ = [
