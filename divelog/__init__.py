@@ -1,9 +1,9 @@
-"""SeadragonSearch: OCR scanned dive-log PDFs into SQLite and fuzzy-search them."""
+"""Surface Interval: OCR scanned dive-log PDFs into SQLite and fuzzy-search them."""
 
 import re
 
 DEFAULT_LIBRARY = "/Volumes/T7/Scans/Dive Logs"
-DEFAULT_DB = "seadragon.db"
+DEFAULT_DB = "divelog.db"
 
 
 def natural_key(s: str):

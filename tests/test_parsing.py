@@ -8,7 +8,7 @@ import sqlite3
 import unittest
 from datetime import date
 
-from seadragon import db, dives, ocr, search
+from divelog import db, dives, ocr, search
 
 HEADER = """\
 | Dive No. 603 23/04/2004 |

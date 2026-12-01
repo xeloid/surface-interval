@@ -1,10 +1,10 @@
-"""Fuzzy keyword search over the OCR text stored by seadragon.ingest.
+"""Fuzzy keyword search over the OCR text stored by divelog.ingest.
 
 Usage:
-    python -m seadragon.search whale shark                  # pages matching ANY keyword
-    python -m seadragon.search "port stephens" nudibranch --all   # pages matching ALL
-    python -m seadragon.search "sea dragon" seadragon --threshold 90 --csv hits.csv
-    python -m seadragon.search --list-unsearchable          # pages the search cannot see
+    python -m divelog.search whale shark                  # pages matching ANY keyword
+    python -m divelog.search "port stephens" nudibranch --all   # pages matching ALL
+    python -m divelog.search "sea dragon" seadragon --threshold 90 --csv hits.csv
+    python -m divelog.search --list-unsearchable          # pages the search cannot see
 
 Matching is case-insensitive. A keyword matches a page if rapidfuzz's partial_ratio
 (best-matching substring, 0-100) is >= --threshold, so OCR slips like "whaIe" or
@@ -13,7 +13,7 @@ that had no readable text are never searched; they are reported per file so you 
 what is invisible.
 
 Every hit is annotated with the dive it belongs to (dive no., date, site, depth, ...) when
-`python -m seadragon.dives` has been run. --csv hits.csv writes one row per matching page and
+`python -m divelog.dives` has been run. --csv hits.csv writes one row per matching page and
 hits_by_dive.csv (same stem + "_by_dive") with one row per dive. matched_text is the exact
 OCR text that matched, so each hit can be checked against the page.
 """
@@ -87,7 +87,7 @@ def best_match(keyword: str, text: str, threshold: float):
 
 
 def load_dives(conn: sqlite3.Connection) -> dict:
-    """(file, page) -> dive columns + dive_link. Empty if `seadragon.dives` has not been run."""
+    """(file, page) -> dive columns + dive_link. Empty if `divelog.dives` has not been run."""
     have = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     if not {"dives", "page_dive"} <= have:
         return {}
@@ -261,7 +261,7 @@ def write_dive_csv(path: Path, results: list[PageResult], context: int) -> int:
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="Fuzzy-search OCR'd dive-log text.")
     ap.add_argument("keywords", nargs="*", help="one or more keywords or phrases")
-    ap.add_argument("--db", default=DEFAULT_DB, help="SQLite database written by seadragon.ingest")
+    ap.add_argument("--db", default=DEFAULT_DB, help="SQLite database written by divelog.ingest")
     ap.add_argument("--threshold", type=float, default=DEFAULT_THRESHOLD,
                     help="minimum similarity 0-100 (default %(default)s); lower = more tolerant, more noise")
     ap.add_argument("--all", action="store_true", help="page must match ALL keywords (default: ANY)")
@@ -282,7 +282,7 @@ def main(argv=None) -> int:
     if not 0 <= args.threshold <= 100:
         ap.error("--threshold must be between 0 and 100")
     if not Path(args.db).is_file():
-        print(f"Database not found: {args.db}  (run seadragon.ingest first)", file=sys.stderr)
+        print(f"Database not found: {args.db}  (run divelog.ingest first)", file=sys.stderr)
         return 2
 
     only = parse_folders(args.only)
@@ -332,7 +332,7 @@ def main(argv=None) -> int:
             unlinked = sum(1 for r in results if not r.dive.get("dive_id"))
             print(f"  = {len(linked)} dive(s)" + (f" + {unlinked} page(s) not linked to a dive" if unlinked else ""))
         else:
-            print("  (dive details unavailable: run `python -m seadragon.dives` to add them)")
+            print("  (dive details unavailable: run `python -m divelog.dives` to add them)")
     else:
         print(f"No matches [{mode} of: {', '.join(args.keywords)}; threshold {args.threshold:g}]. "
               f"Try a lower --threshold.")

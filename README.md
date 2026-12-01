@@ -19,17 +19,17 @@ python3 -m venv .venv
 **1. OCR the scans** (slow; run once, safe to re-run)
 
 ```bash
-.venv/bin/python -m seadragon.ingest --exclude test
+.venv/bin/python -m divelog.ingest --exclude test
 ```
 
 Reads every PDF under `/Volumes/T7/Scans/Dive Logs` (change with `--library`) into
-`seadragon.db`. Pages already done are skipped, so you can stop and restart it. Use
+`divelog.db`. Pages already done are skipped, so you can stop and restart it. Use
 `--exclude test`: that folder is a copy of `2005/Scans_1-7.pdf`.
 
 **2. Extract dive details**
 
 ```bash
-.venv/bin/python -m seadragon.dives --csv dives.csv
+.venv/bin/python -m divelog.dives --csv dives.csv
 ```
 
 Reads the dive number, date, times, depth, site, buddy and so on from each dive-computer
@@ -39,7 +39,7 @@ printout, and links every page to its dive. Anything doubtful is flagged in `nee
 **3. Search**
 
 ```bash
-.venv/bin/python Search.py "sea dragon" seadragon --threshold 85 --csv hits.csv
+.venv/bin/python search.py "sea dragon" seadragon --threshold 85 --csv hits.csv
 ```
 
 Fuzzy matching, so OCR typos still match. Writes `hits.csv` (one row per page) and

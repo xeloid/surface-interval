@@ -1,8 +1,8 @@
 """Show what Tesseract produces for one page (does not touch the database).
 
 Usage:
-    python -m seadragon.sample "/Volumes/T7/Scans/Dive Logs/test/Scans_1.pdf" 5
-    python -m seadragon.sample FILE PAGE --save-image /tmp/page.png   # to compare by eye
+    python -m divelog.sample "/Volumes/T7/Scans/Dive Logs/test/Scans_1.pdf" 5
+    python -m divelog.sample FILE PAGE --save-image /tmp/page.png   # to compare by eye
 """
 
 import argparse

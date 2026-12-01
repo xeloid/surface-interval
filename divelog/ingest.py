@@ -1,9 +1,9 @@
 """OCR PDFs page by page into SQLite.
 
 Usage:
-    python -m seadragon.ingest "/Volumes/T7/Scans/Dive Logs/test"
-    python -m seadragon.ingest                      # whole library
-    python -m seadragon.ingest --workers 4
+    python -m divelog.ingest "/Volumes/T7/Scans/Dive Logs/test"
+    python -m divelog.ingest                      # whole library
+    python -m divelog.ingest --workers 4
 
 Safe to re-run: pages already in the database are skipped, and each page is
 committed as soon as it is processed.
@@ -22,7 +22,7 @@ import pymupdf
 
 from . import DEFAULT_DB, DEFAULT_LIBRARY, db, ocr
 
-log = logging.getLogger("seadragon.ingest")
+log = logging.getLogger("divelog.ingest")
 
 
 def is_excluded(pdf: Path, library: Path, patterns: list[str]) -> bool:
@@ -143,7 +143,7 @@ def main(argv=None) -> int:
                     help="reads scoring below this are retried at other DPI/rotation/mirror")
     ap.add_argument("--exclude", action="append", default=[], metavar="NAME",
                     help="skip any folder/file whose name matches (glob, repeatable), e.g. --exclude test")
-    ap.add_argument("--log-file", default="seadragon.log")
+    ap.add_argument("--log-file", default="divelog.log")
     args = ap.parse_args(argv)
 
     logging.basicConfig(
