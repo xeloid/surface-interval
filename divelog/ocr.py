@@ -83,7 +83,7 @@ def parse_tsv(tsv: str) -> OcrResult:
             lines_out.append(" ".join(current))
             current.clear()
 
-    for row in tsv.splitlines()[1:]:  # skip header
+    for row in tsv.splitlines()[1:]:
         cols = row.split("\t", 11)
         if len(cols) < 12 or cols[0] != "5":  # level 5 == word
             continue

@@ -1,11 +1,5 @@
 """Extract per-dive details from typed dive-computer printouts and link every page to its dive.
 
-Usage:
-    python -m divelog.dives --db divelog.db                 # (re)build tables + print a report
-    python -m divelog.dives --db divelog.db --csv dives.csv # also export one row per dive
-    python -m divelog.dives --db divelog.db --show 123      # spot-check dive 123 against its raw text
-    python -m divelog.dives --db divelog.db --only 2006,2007,2008   # redo just those folders
-
 Works purely from the OCR text already in the database (no re-OCR). It builds two derived
 tables. Without --only they are dropped and rebuilt from every page; with
 --only 2006,2007,2008 just those folders are replaced and all other dives are left untouched:

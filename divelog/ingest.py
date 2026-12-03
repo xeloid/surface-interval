@@ -63,7 +63,6 @@ def relative_key(pdf: Path, library: Path) -> str:
 
 
 def process_pdf(conn, pdf: Path, key: str, args, executor) -> Counter:
-    # --- open: corrupt / encrypted files are logged and skipped ---
     try:
         doc = pymupdf.open(pdf)
     except Exception as e:  # corrupt, truncated, not a PDF...

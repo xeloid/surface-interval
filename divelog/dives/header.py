@@ -40,7 +40,6 @@ class Dive:
     air_temp_c: float | None = None
     water_temp_c: float | None = None
     reasons: list[str] = field(default_factory=list)
-    # filled in while linking pages
     pages: list[int] = field(default_factory=list)
     cont_pages: set[int] = field(default_factory=set)
     photo_dates: list[date] = field(default_factory=list)

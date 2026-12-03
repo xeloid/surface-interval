@@ -192,7 +192,6 @@ def build(conn: sqlite3.Connection, only=None, min_conf: float = db.DEFAULT_MIN_
 
     links = link_pages(by_file, dives, by_file_idx, header_dive)
 
-    # cross-dive checks
     loc_counts = Counter(d.location for d in dives if d.location) + kept_locs
     known_locs = [loc for loc, n in loc_counts.items() if n >= 5]
     site_counts = Counter(d.site for d in dives if d.site) + kept_sites
